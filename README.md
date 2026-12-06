@@ -1,60 +1,42 @@
-# HELPER All CREATER Telegram Bot
+# HELPER All CREATER Telegram Bot — Stars test build
 
-Initial Python bot project for `@helper_all_createrbot`.
+This build supports:
+- `/free on` and `/free off` (owner only)
+- `/setstars 20` (owner only; sets the price for one accepted message)
+- Telegram Stars invoices (`XTR`) when free messaging is OFF
+- One successful Stars payment grants one message credit
+- The member must send their message again after payment
+- Admin-selected sharing only via `/share <record_id>`
 
-## Included features
+## Important limitations
+- This is a test build, not yet deployed or live-tested.
+- Stars payments are real payments. Test carefully and involve a parent/guardian before enabling payments or accepting Stars.
+- No automatic refund flow is included.
+- This uses long polling and needs a continuously running Python worker.
+- SQLite data can be lost if the hosting platform has no persistent disk.
+- AI replies and automatic link forwarding are not included.
 
-- `/start` and `/help`
-- Separate private bot chats for each member
-- Admin-controlled free messaging: `/free on` and `/free off`
-- Member registration and message records in SQLite
-- Admin review commands: `/allusers`, `/messages`, `/user <telegram_user_id>`
-- Explicit sharing only: `/share <record_id>` copies the selected original message to the configured group with sender details
-- `/myid` and `/groupid` setup helpers
+## Environment variables
+- `BOT_TOKEN`: BotFather token (keep private)
+- `OWNER_ID`: your numeric Telegram user ID
+- `OWNER_GROUP_ID`: target group chat ID
+- `FREE_MESSAGING_DEFAULT`: `off` or `on` (default `off`)
+- `STARS_PRICE`: initial price (default `20`)
+- `DB_PATH`: optional SQLite database path
 
-**Important:** This version does not include Telegram Stars payments, AI replies, automatic link forwarding, or a web dashboard. Messages are recorded only while free messaging is ON. The bot does not read members' other Telegram chats. The `/start` notice explains that messages may be reviewed and selectively shared by the admin.
+## Start
+Install dependencies:
+`pip install -r requirements.txt`
 
-## Required environment variables
+Run:
+`python bot.py`
 
-Set these privately in your hosting provider's environment-variable settings. Do not put real values in this repository.
+## First setup
+1. Set `BOT_TOKEN` and `OWNER_ID` privately in your host's environment settings.
+2. Start the worker and message the bot with `/myid`.
+3. In the target group, send `/groupid` as the owner, then set the returned number as `OWNER_GROUP_ID` and restart.
+4. In the bot chat, use `/setstars 20`.
+5. Test free mode with `/free on`, then paid mode with `/free off`.
+6. Only after reviewing Telegram's current Stars payment rules and testing should you enable real payments.
 
-- `BOT_TOKEN`: token from BotFather
-- `OWNER_ID`: your numeric Telegram user ID (send `/myid` to the bot after deployment)
-- `OWNER_GROUP_ID`: your group's chat ID (send `/groupid` in the group after deployment)
-- `FREE_MESSAGING_DEFAULT`: `off` by default; set `on` only if you want messaging enabled at first launch
-- `DB_PATH`: optional SQLite path; default `bot_data.sqlite3`
-
-The bot needs permission to send messages in the owner group. Avoid granting unrelated admin permissions.
-
-## Deploy overview
-
-This bot uses long polling and must run continuously as a Python worker/container.
-
-1. Upload these project files to your GitHub repository.
-2. Create a Python worker/container on a hosting provider that supports a continuously running process.
-3. Set the environment variables above in the host dashboard.
-4. Use `python bot.py` as the start command (or build from the included Dockerfile).
-5. After it starts, open the bot and send `/myid`. Put that numeric ID in `OWNER_ID`, then restart.
-6. In your Telegram group, send `/groupid` as the owner. Put the returned ID in `OWNER_GROUP_ID`, then restart.
-7. Test `/start`, `/free on`, send a test message from a separate Telegram account, check `/messages`, then choose `/share <record_id>`.
-
-Hosting free tiers and persistent-disk rules change. A sleeping service can stop the bot from responding, and SQLite data can be lost if the host does not provide persistent storage. Check the host's current pricing and disk policy before deployment. Do not assume 24/7 free hosting.
-
-## Admin commands
-
-- `/myid`
-- `/groupid` (run in the target group)
-- `/free on`
-- `/free off`
-- `/status`
-- `/allusers`
-- `/messages`
-- `/user <telegram_user_id>`
-- `/share <record_id>`
-
-## Security
-
-- Never share the BotFather token or any access token in chat.
-- Keep the repository free of `.env` files and secrets.
-- If a bot token is exposed, revoke it with BotFather and update the host's secret.
-- Do not ask members to send passwords, OTPs, payment details, or other sensitive information.
+Never commit `.env` files, bot tokens, or payment credentials.
