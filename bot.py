@@ -1,21 +1,16 @@
 import logging
 import os
 import sqlite3
-import uuid
 from datetime import datetime, timezone
 
-from telegram import Update, LabeledPrice
-from telegram.ext import (
-    Application, CommandHandler, ContextTypes, MessageHandler,
-    PreCheckoutQueryHandler, filters,
-)
+from telegram import Update
+from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 OWNER_ID = int(os.getenv("OWNER_ID", "0") or "0")
 OWNER_GROUP_ID = int(os.getenv("OWNER_GROUP_ID", "0") or "0")
 DB_PATH = os.getenv("DB_PATH", "bot_data.sqlite3")
 FREE_MESSAGING_DEFAULT = os.getenv("FREE_MESSAGING_DEFAULT", "off").lower() == "on"
-DEFAULT_STARS_PRICE = max(1, int(os.getenv("STARS_PRICE", "20") or "20"))
 
 logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -44,21 +39,9 @@ def init_db():
             telegram_message_id INTEGER NOT NULL, preview TEXT,
             created_at TEXT NOT NULL, shared INTEGER NOT NULL DEFAULT 0
         )""")
-        conn.execute("""CREATE TABLE IF NOT EXISTS payments (
-            telegram_payment_charge_id TEXT PRIMARY KEY,
-            user_id INTEGER NOT NULL, total_amount INTEGER NOT NULL,
-            currency TEXT NOT NULL, created_at TEXT NOT NULL
-        )""")
-        conn.execute("""CREATE TABLE IF NOT EXISTS message_credits (
-            user_id INTEGER PRIMARY KEY, credits INTEGER NOT NULL DEFAULT 0
-        )""")
         conn.execute(
             "INSERT OR IGNORE INTO settings(key, value) VALUES('free_messaging', ?)",
             ("on" if FREE_MESSAGING_DEFAULT else "off",),
-        )
-        conn.execute(
-            "INSERT OR IGNORE INTO settings(key, value) VALUES('stars_price', ?)",
-            (str(DEFAULT_STARS_PRICE),),
         )
 
 
@@ -66,30 +49,21 @@ def is_owner(update: Update) -> bool:
     return bool(update.effective_user and OWNER_ID and update.effective_user.id == OWNER_ID)
 
 
-def get_setting(key, default=""):
+def get_free_status():
     with connect_db() as conn:
-        row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
-    return row["value"] if row else default
+        row = conn.execute(
+            "SELECT value FROM settings WHERE key='free_messaging'"
+        ).fetchone()
+    return row["value"] == "on" if row else False
 
 
-def set_setting(key, value):
+def set_free_status(value):
     with connect_db() as conn:
         conn.execute(
-            """INSERT INTO settings(key, value) VALUES(?, ?)
+            """INSERT INTO settings(key, value) VALUES('free_messaging', ?)
             ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
-            (key, str(value)),
+            (value,),
         )
-
-
-def get_free_status():
-    return get_setting("free_messaging", "off") == "on"
-
-
-def get_stars_price():
-    try:
-        return max(1, int(get_setting("stars_price", str(DEFAULT_STARS_PRICE))))
-    except ValueError:
-        return DEFAULT_STARS_PRICE
 
 
 def save_user(user):
@@ -104,84 +78,45 @@ def save_user(user):
         )
 
 
-def get_credits(user_id):
-    with connect_db() as conn:
-        row = conn.execute(
-            "SELECT credits FROM message_credits WHERE user_id=?", (user_id,)
-        ).fetchone()
-    return int(row["credits"]) if row else 0
-
-
-def add_credit(user_id):
-    with connect_db() as conn:
-        conn.execute(
-            """INSERT INTO message_credits(user_id, credits) VALUES(?, 1)
-            ON CONFLICT(user_id) DO UPDATE SET credits=credits+1""",
-            (user_id,),
-        )
-
-
-def consume_credit(user_id):
-    with connect_db() as conn:
-        row = conn.execute(
-            "SELECT credits FROM message_credits WHERE user_id=?", (user_id,)
-        ).fetchone()
-        if not row or row["credits"] < 1:
-            return False
-        conn.execute(
-            "UPDATE message_credits SET credits=credits-1 WHERE user_id=?",
-            (user_id,),
-        )
-        return True
-
-
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user, msg = update.effective_user, update.effective_message
     if not user or not msg:
         return
     if is_owner(update):
-        await msg.reply_text(
-            "Admin panel ready. Use /help.\\n"
-            f"Your Telegram ID: {user.id}"
-        )
+        await msg.reply_text(f"Admin panel ready. Use /help.\nYour Telegram ID: {user.id}")
         return
     save_user(user)
-    if get_free_status():
-        status = "Free messaging is ON. You can send a message now."
-    else:
-        status = (
-            f"Free messaging is OFF. Each accepted message costs "
-            f"{get_stars_price()} Telegram Stars. Pay first, then send your message again."
-        )
+    status = (
+        "Messaging is ON. You can send a message now."
+        if get_free_status()
+        else "Messaging is currently OFF. Please try again later."
+    )
     await msg.reply_text(
-        "Welcome to HELPER All CREATER!\\n\\n"
+        "Welcome to HELPER All CREATER!\n\n"
         "Your chat with this bot is separate from other members' chats. "
         "Messages sent while messaging is enabled are stored for admin review. "
         "The admin may share only messages they explicitly select into the group. "
-        "Do not send passwords, OTPs, payment details, or sensitive information.\\n\\n"
-        + status
+        "Do not send passwords, OTPs, or sensitive information.\n\n" + status
     )
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if is_owner(update):
         text = (
-            "ADMIN COMMANDS\\n"
-            "/myid - show your Telegram user ID\\n"
-            "/groupid - show this group's chat ID\\n"
-            "/free on|off - switch free messaging\\n"
-            "/setstars <amount> - set Stars price per accepted message\\n"
-            "/status - show bot status and counts\\n"
-            "/allusers - list registered members\\n"
-            "/messages - list latest unshared message record IDs\\n"
-            "/user <telegram_user_id> - view member's recent messages\\n"
+            "ADMIN COMMANDS\n"
+            "/myid - show your Telegram user ID\n"
+            "/groupid - show this group's chat ID\n"
+            "/free on|off - switch member messaging\n"
+            "/status - show bot status and counts\n"
+            "/allusers - list registered members\n"
+            "/messages - list latest unshared message record IDs\n"
+            "/user <id> - view a member's recent messages\n"
             "/share <record_id> - share a selected message to the group"
         )
     else:
         text = (
-            "Commands: /start, /help\\n"
-            "When free messaging is ON, send a normal message. "
-            "When it is OFF, pay the displayed Stars price first, then resend your message."
+            "Commands: /start, /help\n"
+            "You can send a message only while the admin has turned messaging ON."
         )
     await update.effective_message.reply_text(text)
 
@@ -196,7 +131,7 @@ async def groupid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_owner(update):
         return
     await update.effective_message.reply_text(
-        f"This group's chat ID is: {update.effective_chat.id}\\n"
+        f"This group's chat ID is: {update.effective_chat.id}\n"
         "Set this number as OWNER_GROUP_ID in hosting settings."
     )
 
@@ -208,23 +143,9 @@ async def free_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("Usage: /free on  or  /free off")
         return
     value = context.args[0].lower()
-    set_setting("free_messaging", value)
-    await update.effective_message.reply_text(f"Free messaging is now {value.upper()}.")
-
-
-async def setstars_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_owner(update):
-        return
-    if not context.args or not context.args[0].isdigit():
-        await update.effective_message.reply_text("Usage: /setstars 20")
-        return
-    amount = int(context.args[0])
-    if amount < 1 or amount > 100000:
-        await update.effective_message.reply_text("Choose a Stars amount from 1 to 100000.")
-        return
-    set_setting("stars_price", amount)
+    set_free_status(value)
     await update.effective_message.reply_text(
-        f"Price updated: {amount} Telegram Stars per accepted message."
+        f"Member messaging is now {value.upper()}."
     )
 
 
@@ -233,11 +154,13 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     with connect_db() as conn:
         users = conn.execute("SELECT COUNT(*) n FROM users").fetchone()["n"]
-        pending = conn.execute("SELECT COUNT(*) n FROM messages WHERE shared=0").fetchone()["n"]
+        pending = conn.execute(
+            "SELECT COUNT(*) n FROM messages WHERE shared=0"
+        ).fetchone()["n"]
     await update.effective_message.reply_text(
-        f"Free messaging: {'ON' if get_free_status() else 'OFF'}\\n"
-        f"Stars per message: {get_stars_price()}\\n"
-        f"Registered members: {users}\\nUnshared message records: {pending}\\n"
+        f"Member messaging: {'ON' if get_free_status() else 'OFF'}\n"
+        f"Registered members: {users}\n"
+        f"Unshared message records: {pending}\n"
         f"Owner group configured: {'Yes' if OWNER_GROUP_ID else 'No'}"
     )
 
@@ -256,7 +179,7 @@ async def allusers_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"{r['first_name']} | @{r['username'] or 'no username'} | ID: {r['user_id']}"
         for r in rows
     ]
-    await update.effective_message.reply_text("\\n".join(lines))
+    await update.effective_message.reply_text("\n".join(lines))
 
 
 async def messages_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -273,7 +196,7 @@ async def messages_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"#{r['id']} | User {r['user_id']} | {(r['preview'] or '[media]')[:100]}"
         for r in rows
     ]
-    await update.effective_message.reply_text("\\n".join(lines))
+    await update.effective_message.reply_text("\n".join(lines))
 
 
 async def user_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -301,7 +224,7 @@ async def user_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"#{r['id']} [{'shared' if r['shared'] else 'not shared'}] {(r['preview'] or '[media]')[:140]}"
         for r in rows
     ]
-    await update.effective_message.reply_text("\\n".join(lines))
+    await update.effective_message.reply_text("\n".join(lines))
 
 
 async def share_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -330,8 +253,8 @@ async def share_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     username = f"@{row['username']}" if row["username"] else "no username"
     await context.bot.send_message(
         OWNER_GROUP_ID,
-        f"Admin-selected member message\\nFrom: {first} ({username})\\n"
-        f"Telegram user ID: {row['user_id']}\\nRecord ID: #{record_id}",
+        f"Admin-selected member message\nFrom: {first} ({username})\n"
+        f"Telegram user ID: {row['user_id']}\nRecord ID: #{record_id}",
     )
     try:
         await context.bot.copy_message(
@@ -349,83 +272,21 @@ async def share_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(f"Selected message #{record_id} shared.")
 
 
-async def send_stars_invoice(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user = update.effective_user
-    amount = get_stars_price()
-    payload = f"msg:{user.id}:{uuid.uuid4().hex}"
-    await context.bot.send_invoice(
-        chat_id=update.effective_chat.id,
-        title="Message access",
-        description="Payment allows you to send one message to HELPER All CREATER bot.",
-        payload=payload,
-        provider_token="",
-        currency="XTR",
-        prices=[LabeledPrice("One message", amount)],
-    )
-    await update.effective_message.reply_text(
-        "Please complete the Stars payment. After successful payment, send your message again."
-    )
-
-
-async def precheckout_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.pre_checkout_query
-    if not query:
-        return
-    expected_prefix = f"msg:{query.from_user.id}:"
-    if not query.invoice_payload.startswith(expected_prefix):
-        await query.answer(ok=False, error_message="This payment request is not valid.")
-        return
-    if query.currency != "XTR" or query.total_amount != get_stars_price():
-        await query.answer(
-            ok=False,
-            error_message="The price has changed. Please request a new invoice.",
-        )
-        return
-    await query.answer(ok=True)
-
-
-async def successful_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = update.effective_message
-    user = update.effective_user
-    payment = msg.successful_payment if msg else None
-    if not user or not payment:
-        return
-    if payment.currency != "XTR":
-        await msg.reply_text("Payment currency was not recognized. Contact the bot admin.")
-        return
-    try:
-        with connect_db() as conn:
-            conn.execute(
-                """INSERT INTO payments(telegram_payment_charge_id, user_id,
-                total_amount, currency, created_at) VALUES (?, ?, ?, ?, ?)""",
-                (payment.telegram_payment_charge_id, user.id, payment.total_amount,
-                 payment.currency, datetime.now(timezone.utc).isoformat()),
-            )
-        add_credit(user.id)
-    except sqlite3.IntegrityError:
-        log.warning("Duplicate successful payment update ignored for user %s", user.id)
-        await msg.reply_text("This payment was already processed. Send your message if you have a remaining credit.")
-        return
-    await msg.reply_text(
-        f"Payment received: {payment.total_amount} Stars. "
-        "You can now send ONE message. Please send it as a new message."
-    )
-
-
 async def receive_private_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user, msg = update.effective_user, update.effective_message
     if not user or not msg or user.id == OWNER_ID:
         return
     save_user(user)
-
     if not get_free_status():
-        if not consume_credit(user.id):
-            await send_stars_invoice(update, context)
-            return
+        await msg.reply_text("Messaging is currently OFF. Please try again later.")
+        return
 
     preview = msg.text or msg.caption or ""
     if not preview:
-        preview = f"[{msg.effective_attachment.__class__.__name__}]" if msg.effective_attachment else "[message]"
+        preview = (
+            f"[{msg.effective_attachment.__class__.__name__}]"
+            if msg.effective_attachment else "[message]"
+        )
     with connect_db() as conn:
         conn.execute(
             """INSERT INTO messages(user_id, telegram_message_id, preview, created_at)
@@ -446,25 +307,20 @@ def main():
         raise RuntimeError("Set OWNER_ID in your hosting environment.")
     init_db()
     app = Application.builder().token(BOT_TOKEN).build()
-
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("myid", myid_command))
     app.add_handler(CommandHandler("groupid", groupid_command))
     app.add_handler(CommandHandler("free", free_command))
-    app.add_handler(CommandHandler("setstars", setstars_command))
     app.add_handler(CommandHandler("status", status_command))
     app.add_handler(CommandHandler("allusers", allusers_command))
     app.add_handler(CommandHandler("messages", messages_command))
     app.add_handler(CommandHandler("user", user_command))
     app.add_handler(CommandHandler("share", share_command))
-    app.add_handler(PreCheckoutQueryHandler(precheckout_callback))
-    app.add_handler(MessageHandler(filters.SUCCESSFUL_PAYMENT, successful_payment))
     app.add_handler(
         MessageHandler(filters.ChatType.PRIVATE & ~filters.COMMAND, receive_private_message)
     )
-
-    log.info("Starting HELPER All CREATER bot with long polling and Stars payments.")
+    log.info("Starting HELPER All CREATER bot with long polling.")
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 
